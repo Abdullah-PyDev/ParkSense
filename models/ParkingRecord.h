@@ -1,50 +1,80 @@
+
 #ifndef PARKING_RECORD_H
 #define PARKING_RECORD_H
 
 #include <string>
 using namespace std;
 
+// One parking visit. Stored only in the BST.
 class ParkingRecord {
 private:
-    int recordId;
-    string registration;
+    int ticketId;
+    string ownerName;
+    string regNo;
     int spotId;
     long long entryTime;
-    long long exitTime;  
+    long long exitTime;   // 0 = still parked
     double fee;
 
 public:
-    
     ParkingRecord() {
-        recordId = 0;
+        ticketId = 0;
         spotId = 0;
         entryTime = 0;
         exitTime = 0;
         fee = 0;
     }
 
-    ParkingRecord(int recordId, string registration, int spotId, long long entryTime) {
-        this->recordId = recordId;
-        this->registration = registration;
+    ParkingRecord(int ticketId, string ownerName, string regNo,
+                  int spotId, long long entryTime) {
+        this->ticketId = ticketId;
+        this->ownerName = ownerName;
+        this->regNo = regNo;
         this->spotId = spotId;
         this->entryTime = entryTime;
         exitTime = 0;
         fee = 0;
     }
 
-    int getRecordId() { return recordId; }
-    string getRegistration() { return registration; }
-    int getSpotId() { return spotId; }
-    long long getEntryTime() { return entryTime; }
-    long long getExitTime() { return exitTime; }
-    double getFee() { return fee; }
+    int getTicketId() const {
+        return ticketId;
+    }
 
-    bool isActive() { return exitTime == 0; }
+    string getOwnerName() const {
+        return ownerName;
+    }
+
+    string getRegNo() const {
+        return regNo;
+    }
+
+    int getSpotId() const {
+        return spotId;
+    }
+
+    long long getEntryTime() const {
+        return entryTime;
+    }
+
+    long long getExitTime() const {
+        return exitTime;
+    }
+
+    double getFee() const {
+        return fee;
+    }
+
+    bool isActive() const {
+        return exitTime == 0;
+    }
 
     bool closeRecord(long long exitTime, double fee) {
-        if (!isActive()) return false;
+        if (!isActive() || exitTime <= entryTime || fee < 0)
+            return false;
+
         this->exitTime = exitTime;
         this->fee = fee;
+
         return true;
     }
 };

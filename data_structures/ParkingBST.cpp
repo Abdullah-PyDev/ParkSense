@@ -10,43 +10,49 @@ void freeResults(ResultNode* head) {
 
 void ParkingBST::insert(ParkingRecord record) {
     Node* newNode = new Node(record);
-    count++;
 
     if (root == NULL) {
         root = newNode;
+        count++;
         return;
     }
 
     Node* temp = root;
 
     while (true) {
-        if (record.getEntryTime() < temp->data.getEntryTime()) {
+        if (record.getTicketId() < temp->data.getTicketId()) {
             if (temp->left == NULL) {
                 temp->left = newNode;
+                count++;
                 return;
             }
+
             temp = temp->left;
         }
-        else {
+        else if (record.getTicketId() > temp->data.getTicketId()) {
             if (temp->right == NULL) {
                 temp->right = newNode;
+                count++;
                 return;
             }
+
             temp = temp->right;
+        }
+        else {
+            delete newNode;
+            return;
         }
     }
 }
 
-ParkingRecord* ParkingBST::find(long long entryTime, int recordId) {
+ParkingRecord* ParkingBST::find(int ticketId) {
     Node* temp = root;
 
     while (temp != NULL) {
-        if (temp->data.getEntryTime() == entryTime &&
-            temp->data.getRecordId() == recordId) {
+        if (ticketId == temp->data.getTicketId())
             return &temp->data;
-        }
 
-        if (entryTime < temp->data.getEntryTime())
+        if (ticketId < temp->data.getTicketId())
             temp = temp->left;
         else
             temp = temp->right;
@@ -55,26 +61,29 @@ ParkingRecord* ParkingBST::find(long long entryTime, int recordId) {
     return NULL;
 }
 
-void ParkingBST::collect(Node* root, long long from, long long to, ResultNode*& head) {
+void ParkingBST::collect(Node* root, long long from, long long to,
+                         ResultNode*& head) {
     if (root == NULL)
         return;
 
-    if (root->data.getEntryTime() <= to)
-        collect(root->right, from, to, head);
+    collect(root->left, from, to, head);
 
-    if (root->data.getEntryTime() >= from &&
-        root->data.getEntryTime() <= to) {
+    long long entryTime = root->data.getEntryTime();
+
+    if (entryTime >= from && entryTime <= to) {
         ResultNode* newNode = new ResultNode(root->data);
         newNode->next = head;
         head = newNode;
     }
 
-    if (root->data.getEntryTime() >= from)
-        collect(root->left, from, to, head);
+    collect(root->right, from, to, head);
 }
 
 ResultNode* ParkingBST::rangeQuery(long long from, long long to) {
     ResultNode* head = NULL;
+
+    if (from > to)
+        return head;
 
     collect(root, from, to, head);
 
