@@ -97,6 +97,43 @@ public:
         return count;
     }
 
+
+    // Does a waiting request with this vehicle number exist?
+    bool contains(const string& vehicleNumber) const
+    {
+        for (Node* n = front; n != nullptr; n = n->next)
+            if (n->data.vehicleNumber == vehicleNumber)
+                return true;
+        return false;
+    }
+
+    // Remove one request by vehicle number; the others keep their order.
+    bool remove(const string& vehicleNumber)
+    {
+        Node* prev = nullptr;
+        for (Node* n = front; n != nullptr; prev = n, n = n->next)
+        {
+            if (n->data.vehicleNumber != vehicleNumber)
+                continue;
+            if (prev) prev->next = n->next; else front = n->next;
+            if (n == rear) rear = prev;
+            delete n;
+            count--;
+            return true;
+        }
+        return false;
+    }
+
+    // Read the request at position index (0 = front) without changing the queue.
+    bool at(int index, ParkingRequest& request) const
+    {
+        if (index < 0 || index >= count) return false;
+        Node* n = front;
+        while (index-- > 0) n = n->next;
+        request = n->data;
+        return true;
+    }
+
     ~Queue()
     {
         while (front != nullptr)

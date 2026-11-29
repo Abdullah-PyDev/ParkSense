@@ -8,9 +8,12 @@ using namespace std;
 
 class PriorityQueue
 {
-private:
+public:
     static const int PRIORITY_URGENT  = 1;
     static const int PRIORITY_REGULAR = 0;
+    static const int MAX_WAITING      = 10;
+
+private:
     static const int AGING_THRESHOLD  = 3;
 
     Queue urgentQueue;
@@ -64,8 +67,12 @@ private:
 public:
     // New arrival: age the waiting regular requests first, then insert.
     // Call only for accepted requests (not duplicates or rejected ones).
-    void enqueue(ParkingRequest request)
+    // Returns false (and changes nothing, ages nobody) if the list is full.
+    bool enqueue(ParkingRequest request)
     {
+        if (isFull())
+            return false;
+
         request.agingCounter = 0; // a new arrival always starts at 0
 
         updateAging();
@@ -79,6 +86,35 @@ public:
             request.priority = PRIORITY_REGULAR;
             regularQueue.enqueue(request);
         }
+
+        return true;
+    }
+
+    bool isFull()
+    {
+        return size() >= MAX_WAITING;
+    }
+
+    bool contains(const string& vehicleNumber)
+    {
+        return urgentQueue.contains(vehicleNumber)
+            || regularQueue.contains(vehicleNumber);
+    }
+
+    // Cancel a waiting request; nobody else loses their place or ages.
+    bool remove(const string& vehicleNumber)
+    {
+        return urgentQueue.remove(vehicleNumber)
+            || regularQueue.remove(vehicleNumber);
+    }
+
+    // Read the request at serving position index (0 = served next).
+    bool at(int index, ParkingRequest& request)
+    {
+        int urgent = urgentQueue.size();
+        if (index < urgent)
+            return urgentQueue.at(index, request);
+        return regularQueue.at(index - urgent, request);
     }
 
     // Put a request back exactly as saved (used when loading from file).
