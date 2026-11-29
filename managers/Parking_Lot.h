@@ -6,13 +6,13 @@
 #include <cctype>
 #include <ctime>
 
-#include "Heap.h"
-#include "ParkingBST.h"
-#include "HashTable.h"
-#include "Priority_Queue.h"
-#include "ParkingGraph.h"
-#include "Parking_Layout.h"
-#include "ParkingSlot.h"
+#include "../data_structures/heap.h"
+#include "../data_structures/ParkingBST.h"
+#include "../data_structures/hashtable.h"
+#include "../data_structures/Priority_Queue.h"
+#include "../data_structures/ParkingGraph.h"
+#include "../models/Parking_Layout.h"
+#include "../models/ParkingSLot.h"
 
 using namespace std;
 

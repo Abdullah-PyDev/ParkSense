@@ -2,7 +2,7 @@
 #define HEAP_H
 
 #include <iostream>
-#include "ParkingSlot.h"
+#include "../models/ParkingSlot.h"
 
 using namespace std;
 
