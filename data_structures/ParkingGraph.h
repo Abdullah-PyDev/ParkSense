@@ -2,22 +2,10 @@
 #define PARKING_GRAPH_H
 
 #include <iostream>
-
 using namespace std;
 
 // Layout of the parking lot (undirected, weighted graph).
-//
-// Node IDs:
-//   0          = entrance
-//   1 .. 50    = parking spots (node ID == slotID, so no mapping is needed)
-//   51 .. 63   = junctions (lane crossings)
-//
-// The graph stores ONLY the layout. It knows nothing about vehicles
-// or whether a spot is free. Its jobs are:
-//   1. give every spot its distanceFromEntrance (used by the Heap)
-//   2. give directions from the entrance to a spot
-//
-// Stored as an adjacency list inside fixed arrays (no STL, no new/delete).
+
 class ParkingGraph
 {
 public:
@@ -25,23 +13,23 @@ public:
     static const int MAX_NODES = 64;
     static const int ENTRANCE = 0;
     static const int LAST_SLOT_ID = 50;   // IDs above this are junctions
-    static const int INF = 1000000000;    // "not reachable"
+    static const int INF = 1000000000; 
 
 private:
 
-    static const int MAX_EDGES = 256;     // each road uses 2 entries
+    static const int MAX_EDGES = 256;  
 
     struct Edge
     {
         int to;
         int weight;
-        int next;     // next edge of the same node, -1 = end of list
+        int next;    
     };
 
     Edge edges[MAX_EDGES];
     int edgeCount;
 
-    int head[MAX_NODES];      // first edge of each node, -1 = none
+    int head[MAX_NODES];     
     bool exists[MAX_NODES];
     int nodeCount;
 
@@ -163,6 +151,7 @@ public:
     // Dijkstra from the entrance. Simple O(V^2) version: at most 64 nodes,
     // so no priority queue is needed. Call this after the layout is built
     // and again whenever the layout changes.
+    // Initial Layout fixed
     void computeFromEntrance()
     {
         bool visited[MAX_NODES];
