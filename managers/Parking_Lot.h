@@ -6,9 +6,9 @@
 #include <cctype>
 #include <ctime>
 
-#include "heap.h"
+#include "../data_structures/heap.h"
 #include "ParkingBST.h"
-#include "hashTable.h"
+#include "../data_structures/hashTable.h"
 #include "Priority_Queue.h"
 #include "ParkingGraph.h"
 #include "Parking_Layout.h"
