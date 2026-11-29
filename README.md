@@ -262,12 +262,12 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 - [x] Hash table of parked vehicles
 - [x] Graph, Dijkstra and sample layout
 - [x] Priority queue with aging, waiting limit, contains and remove
-- [ ] `ParkingLot` controller
+- [x] `ParkingLot` controller
 - [ ] `FileManager`: save and load records, the waiting queue and the next ticket ID
   - needs hooks in `ParkingLot` and `PriorityQueue` (read the queue in order, restore a record, set the next ticket ID)
 - [ ] Terminal menu (CLI)
-- [ ] Standalone tests for the BST, hash table, record class and priority queue
-- [ ] Update `docs/architecture.md` to match the code
+- [x] Standalone tests for the BST, hash table, record class and priority queue
+- [x] Update `docs/architecture.md` to match the code
 - [ ] Optional: read the lot layout from a file
 - [ ] Optional: balance the BST
 - [ ] Optional: frontend
