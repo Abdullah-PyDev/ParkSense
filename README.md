@@ -2,9 +2,9 @@
 
 A C++ data structures and algorithms project that manages a 50-slot parking lot. It combines five classic data structures, each with one clear job: a priority queue, a binary search tree, a min-heap, a hash table and a graph.
 
-The project starts as a terminal application. The core logic is separated from input and output, so a frontend can replace the terminal later without changing it.
+The project runs as a terminal application and also has a web frontend. The core logic is separated from input and output, so both interfaces use the same `ParkingLot` class without changing it. Data is saved to a plain text file, so nothing is lost when the program closes.
 
-> **Project status:** the core logic is implemented and tested. File persistence and the terminal menu are still in progress. See [Roadmap](#roadmap).
+> **Project status:** the core logic, file persistence, the terminal menu and a web frontend are implemented. See [Roadmap](#roadmap) for what is left.
 
 ---
 
@@ -15,6 +15,9 @@ The project starts as a terminal application. The core logic is separated from i
 - [Data structures](#data-structures)
 - [Architecture](#architecture)
 - [Project structure](#project-structure)
+- [Running the project](#running-the-project)
+- [Data persistence](#data-persistence)
+- [Web API](#web-api)
 - [Building and testing](#building-and-testing)
 - [Usage from code](#usage-from-code)
 - [Design decisions](#design-decisions)
@@ -34,6 +37,8 @@ The project starts as a terminal application. The core logic is separated from i
 - **Keeps a history** of every visit, active or finished, and can search it by ticket, by registration number or by time range.
 - **Gives directions** from the entrance to a slot using the shortest path through the lot layout.
 - **Lets a waiting vehicle cancel** without losing the place of the others.
+- **Saves its state to a text file** after every change and loads it again at startup, so parked vehicles, the waiting list and the history survive a restart.
+- **Offers two interfaces:** a terminal menu and a web frontend (React) served by a small C++ HTTP server.
 
 ---
 
@@ -74,14 +79,15 @@ All 50 slots form one shared pool. Urgent and regular users differ only in how t
 
 ```mermaid
 flowchart LR
-    CLI["CLI / future frontend"] --> PL["ParkingLot<br/>(central controller)"]
+    CLI["CLI (main.cpp)"] --> PL["ParkingLot<br/>(central controller)"]
+    WEB["Web frontend<br/>via server.cpp"] --> PL
 
     PL --> PQ["PriorityQueue<br/>who is served next"]
     PL --> H["Heap<br/>nearest free slot"]
     PL --> HT["VehicleHashTable<br/>regNo to ticketId"]
     PL --> BST["ParkingBST<br/>all parking records"]
     PL --> G["ParkingGraph<br/>layout and directions"]
-    PL -.-> FM["FileManager<br/>(planned)"]
+    PL -.-> FM["FileManager<br/>parksense.txt"]
 
     G -- "distance of each slot" --> H
     HT -- "ticketId" --> BST
@@ -140,30 +146,127 @@ The layout is **static**. It is rebuilt at every start and is never saved to dis
 
 ## Project structure
 
-The folder names below are a suggestion. Only the include paths in the code (for example `ParkingBST.h` including `../models/ParkingRecord.h`) matter, so adjust them to your own layout.
-
 ```
 ParkSense/
-├── docs/
-│   └── architecture.md
+├── main.cpp                   terminal menu (CLI)
+├── data_structures/
+│   ├── heap.h                 min-heap of free slots
+│   ├── hashtable.h            VehicleHashTable
+│   ├── Queue.h                plain FIFO queue
+│   ├── Priority_Queue.h       urgent/regular queues with aging
+│   ├── ParkingGraph.h         layout graph and Dijkstra
+│   └── ParkingBST.h/.cpp      binary search tree of records
 ├── models/
-│   ├── ParkingRecord.h      one visit: ticket, owner, regNo, slot, times, fee
-│   └── ParkingRequest.h     one waiting vehicle
-├── structures/
-│   ├── Heap.h               min-heap of free slots
-│   ├── ParkingSlot.h        slot ID and distance from the entrance
-│   ├── ParkingBST.h/.cpp    binary search tree of records
-│   ├── HashTable.h          VehicleHashTable
-│   ├── Queue.h              plain FIFO queue
-│   ├── PriorityQueue.h      urgent/regular queues with aging
-│   ├── ParkingGraph.h       layout graph and Dijkstra
-│   └── ParkingLayout.h      sample lot layout
-├── ParkingLot.h             central controller
-└── tests/
-    ├── test_graph.cpp
-    ├── test_heap.cpp
-    └── test_parkinglot.cpp
+│   ├── ParkingRecord.h        one visit: ticket, owner, regNo, slot, times, fee
+│   ├── ParkingRequest.h       one waiting vehicle
+│   ├── ParkingSLot.h          slot ID and distance from the entrance
+│   └── Parking_Layout.h       sample lot layout
+├── managers/
+│   ├── Parking_Lot.h          central controller
+│   ├── PriorityScheduler.h    wrapper around the priority queue
+│   └── FileManager.h          save and load parksense.txt
+├── server/
+│   ├── server.cpp             HTTP bridge: ParkingLot as a JSON API
+│   └── httplib.h              single-header HTTP library
+└── frontend/                  React + Vite web interface
 ```
+
+The `tests/` folder is listed in `.gitignore`, so the test programs described below are not part of the repository.
+
+---
+
+## Running the project
+
+**Requirements:** a C++11 compiler (`g++`). The web version also needs a C++17 compiler for the server and Node.js for the frontend.
+
+### Terminal version
+
+From the project root:
+
+```bash
+g++ -std=c++11 -o parksense main.cpp data_structures/ParkingBST.cpp
+./parksense
+```
+
+On Windows run `parksense.exe`. The menu offers: park a vehicle, check out, search by registration or ticket, history (all, or the last N hours), free slots, waiting list, cancel a waiting vehicle, directions to a slot, and status. Choose `0` to exit.
+
+### Web version
+
+Build the server (Linux / macOS):
+
+```bash
+cd server
+g++ -std=c++17 -O2 -I.. -I../data_structures -I../models -I../managers \
+    server.cpp ../data_structures/ParkingBST.cpp -o parksense -pthread
+```
+
+On Windows, replace `-pthread` with `-lws2_32 -lwsock32`, and name the output `parksense.exe`. A `make -C server` shortcut also exists.
+
+Build the frontend once (needs Node.js):
+
+```bash
+cd frontend
+npm install
+npm run build
+```
+
+Start the server from the `server` folder and open <http://localhost:8080>:
+
+```bash
+./parksense 8080
+```
+
+Optional arguments: `./parksense <port> <frontend-folder> <data-file>`.
+
+While editing the UI you can instead keep the server running and use `npm run dev` in `frontend/`. It proxies `/api` to port 8080.
+
+---
+
+## Data persistence
+
+`FileManager` saves the state that cannot be rebuilt and loads it back at startup. The graph, the free-slot heap and the hash table are **not** saved. They are rebuilt from the saved records:
+
+- a record that is still active (exit time 0) puts its slot out of the heap and its vehicle into the hash table;
+- every other slot goes back into the heap.
+
+**When it saves:** after every park, check-out and cancel, and once more when the terminal version exits.
+
+**When it loads:** at startup. If the file is missing or damaged, the program starts with an empty lot.
+
+**File format** (`parksense.txt`, plain text, values separated by spaces):
+
+```
+51                                         next ticket number
+2                                          number of records
+2 CAR-2 2 1796461092 0 0 Owner 2           ticket regNo slot entryTime exitTime fee owner
+1 CAR-1 1 1796461092 0 0 Owner 1
+1                                          number of waiting vehicles
+W-1 0 1 Smith, John                        regNo priority aging owner
+```
+
+An exit time of `0` means the vehicle is still parked. The owner name is last on its line, so it may contain spaces and commas.
+
+`ParkingLot` has a few methods that exist only for loading: `nextTicketNumber()`, `setNextTicketId()`, `restoreRecord()` and `restoreWaiting()`. They reject data that does not fit, for example a duplicate ticket or a slot that is already taken.
+
+The data file is created in the folder the program is started from. The terminal version and the server share data only when both use the same file. Do not run both at the same time on one file.
+
+---
+
+## Web API
+
+`server.cpp` exposes `ParkingLot` as JSON. It only translates HTTP to `ParkingLot` calls. A mutex serializes every call because `ParkingLot` is not thread-safe.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/status` | Free, occupied, waiting and record counts, hourly rate |
+| GET | `/api/slots` | All 50 slots with distance and the parked vehicle, if any |
+| GET | `/api/waiting` | The waiting list in serving order |
+| GET | `/api/history?from=&to=` | Records, optionally limited by unix time range |
+| GET | `/api/search?reg=` or `?ticket=` | Find records by registration number or ticket |
+| GET | `/api/directions/{slot}` | Shortest path from the entrance to a slot |
+| POST | `/api/park` | Body: `regNo`, `ownerName`, `urgent` |
+| POST | `/api/leave` | Body: `regNo` |
+| DELETE | `/api/waiting/{regNo}` | Cancel a waiting vehicle |
 
 ---
 
@@ -195,7 +298,7 @@ Adjust the `-I` folders to your layout.
 
 `test_parkinglot.cpp` also ran cleanly under AddressSanitizer and UBSan. The `ParkingLot` tests use stand-in versions of `Queue` and `ParkingRequest`, so run them again against the real files.
 
-There are no standalone tests yet for the BST, hash table, record class or priority queue. They are exercised only through `ParkingLot`.
+`FileManager`, the terminal menu and the server were checked by hand: fill the lot, queue vehicles, check out, restart, and confirm that the state comes back.
 
 ---
 
@@ -224,6 +327,7 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 | `history()`, `historyBetween(from, to)` | List records. The caller must call `freeResults()` |
 | `freeCount()`, `occupiedCount()`, `waitingCount()`, `recordCount()` | Status |
 | `showFreeSlots()`, `showWaiting()`, `showDirections(slotId)` | Display helpers |
+| `nextTicketNumber()`, `setNextTicketId()`, `restoreRecord()`, `restoreWaiting()` | Used by `FileManager` when loading |
 
 ---
 
@@ -239,7 +343,7 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 | Fee | 20 per hour (placeholder), rounded up, minimum 1 hour |
 | Same-second exit | The exit time moves forward one second, and the fee is the 1-hour minimum |
 | Registration numbers | Letters, digits and `-`, stored in upper case |
-| Persistence plan | Save the records, the waiting queue (with priority and age) and the next ticket ID. Rebuild the graph, heap and hash table at startup |
+| Persistence | Plain text file `parksense.txt`. Saves the records, the waiting queue (with priority and age) and the next ticket ID. The graph, heap and hash table are rebuilt at startup |
 | Graph | Static layout. Not persisted |
 
 ---
@@ -252,6 +356,9 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 - **The hash table stores `entryTime`,** which duplicates the value in `ParkingRecord`.
 - **`PriorityQueue` needs each internal `Queue` to hold at least 10 requests.** Otherwise a promotion could fail silently.
 - **`history()` returns newest first,** not oldest first.
+- **Saving is simple.** The file is rewritten in place, so a crash in the middle of a save could damage it. A damaged file is ignored and the program starts empty.
+- **One data file, one program.** The terminal version and the server do not know about each other's changes. Run only one at a time on the same file.
+- **Registration numbers cannot contain spaces,** because the file format separates values with spaces. The validation already rejects them.
 
 ---
 
@@ -263,14 +370,12 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 - [x] Graph, Dijkstra and sample layout
 - [x] Priority queue with aging, waiting limit, contains and remove
 - [x] `ParkingLot` controller
-- [ ] `FileManager`: save and load records, the waiting queue and the next ticket ID
-  - needs hooks in `ParkingLot` and `PriorityQueue` (read the queue in order, restore a record, set the next ticket ID)
-- [ ] Terminal menu (CLI)
+- [x] `FileManager`: save and load records, the waiting queue and the next ticket ID
+- [x] Terminal menu (CLI)
 - [x] Standalone tests for the BST, hash table, record class and priority queue
 - [x] Update `docs/architecture.md` to match the code
 - [ ] Optional: read the lot layout from a file
 - [ ] Optional: balance the BST
-- [ ] Optional: frontend
+- [x] Web frontend and HTTP server
 
 ---
-

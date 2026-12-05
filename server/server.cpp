@@ -2,13 +2,22 @@
 // The core stays untouched by I/O; this file only translates HTTP <-> ParkingLot.
 #include "httplib.h"
 #include "../managers/Parking_Lot.h"
+#include "../managers/FileManager.h"
 
 #include <mutex>
 #include <sstream>
 #include <cstdlib>
 
-static ParkingLot lot;
+static ParkingLot* lot = nullptr;      // filled from the data file at startup
+static FileManager fm("parksense.txt");
 static std::mutex lotMutex;   // ParkingLot is not thread-safe; serialize every call
+
+// Save to the data file. Call this while lotMutex is held, after a change.
+static void persist()
+{
+    if (!fm.save(*lot))
+        std::cerr << "WARNING: could not save to " << fm.filePath() << std::endl;
+}
 
 // ---------- tiny JSON helpers (no external dependency) ----------
 
@@ -130,6 +139,18 @@ int main(int argc, char** argv)
 {
     int port = argc > 1 ? atoi(argv[1]) : 8080;
     std::string webRoot = argc > 2 ? argv[2] : "../frontend/dist";
+    if (argc > 3) fm = FileManager(argv[3]);      // optional: path of the data file
+
+    // Load saved data. If there is none (or it is damaged), start empty.
+    lot = new ParkingLot();
+    if (fm.load(*lot))
+        std::cout << "Saved data loaded from " << fm.filePath() << std::endl;
+    else
+    {
+        delete lot;                 // may be half filled, so start again
+        lot = new ParkingLot();
+        std::cout << "No saved data. Starting with an empty lot." << std::endl;
+    }
 
     httplib::Server svr;
 
@@ -149,11 +170,11 @@ int main(int argc, char** argv)
         std::lock_guard<std::mutex> g(lotMutex);
         std::ostringstream o;
         o << "{\"totalSlots\":" << ParkingLot::TOTAL_SLOTS
-          << ",\"free\":" << lot.freeCount()
-          << ",\"occupied\":" << lot.occupiedCount()
-          << ",\"waiting\":" << lot.waitingCount()
+          << ",\"free\":" << lot->freeCount()
+          << ",\"occupied\":" << lot->occupiedCount()
+          << ",\"waiting\":" << lot->waitingCount()
           << ",\"maxWaiting\":" << PriorityQueue::MAX_WAITING
-          << ",\"records\":" << lot.recordCount()
+          << ",\"records\":" << lot->recordCount()
           << ",\"hourlyRate\":" << ParkingLot::HOURLY_RATE
           << ",\"serverTime\":" << (long long)time(NULL) << "}";
         send(res, 200, o.str());
@@ -164,7 +185,7 @@ int main(int argc, char** argv)
         const ParkingRecord* byslot[ParkingLot::TOTAL_SLOTS + 1] = {nullptr};
         ParkingRecord active[ParkingLot::TOTAL_SLOTS + 1];
 
-        ResultNode* head = lot.history();
+        ResultNode* head = lot->history();
         for (ResultNode* n = head; n; n = n->next)
         {
             const ParkingRecord& r = n->data;
@@ -182,7 +203,7 @@ int main(int argc, char** argv)
         for (int i = 1; i <= ParkingLot::TOTAL_SLOTS; i++)
         {
             if (i > 1) o << ",";
-            o << "{\"slotId\":" << i << ",\"distance\":" << lot.slotDistance(i)
+            o << "{\"slotId\":" << i << ",\"distance\":" << lot->slotDistance(i)
               << ",\"occupied\":" << (byslot[i] ? "true" : "false");
             if (byslot[i])
                 o << ",\"ticketId\":" << byslot[i]->getTicketId()
@@ -200,7 +221,7 @@ int main(int argc, char** argv)
         std::ostringstream o;
         o << "[";
         ParkingRequest r;
-        for (int i = 0; lot.waitingAt(i, r); i++)
+        for (int i = 0; lot->waitingAt(i, r); i++)
         {
             if (i) o << ",";
             o << "{\"position\":" << (i + 1)
@@ -219,7 +240,8 @@ int main(int argc, char** argv)
         bool urgent = jBool(req.body, "urgent");
 
         std::lock_guard<std::mutex> g(lotMutex);
-        ParkResult r = lot.parkVehicle(reg, owner, urgent, (long long)time(NULL));
+        ParkResult r = lot->parkVehicle(reg, owner, urgent, (long long)time(NULL));
+        if (r.status == PARK_OK || r.status == PARK_QUEUED) persist();
 
         std::ostringstream o;
         o << "{\"status\":" << q(parkName(r.status))
@@ -241,7 +263,8 @@ int main(int argc, char** argv)
         std::string reg = jStr(req.body, "regNo");
 
         std::lock_guard<std::mutex> g(lotMutex);
-        LeaveResult r = lot.removeVehicle(reg, (long long)time(NULL));
+        LeaveResult r = lot->removeVehicle(reg, (long long)time(NULL));
+        if (r.status == LEAVE_OK) persist();
 
         std::ostringstream o;
         o << "{\"status\":" << q(leaveName(r.status))
@@ -262,8 +285,11 @@ int main(int argc, char** argv)
 
     svr.Delete(R"(/api/waiting/([A-Za-z0-9\-]+))", [](const httplib::Request& req, httplib::Response& res) {
         std::lock_guard<std::mutex> g(lotMutex);
-        if (lot.cancelWaiting(req.matches[1]))
+        if (lot->cancelWaiting(req.matches[1]))
+        {
+            persist();
             send(res, 200, "{\"cancelled\":true}");
+        }
         else
             sendError(res, 404, "NOT_WAITING", "No waiting vehicle with that registration number");
     });
@@ -276,7 +302,7 @@ int main(int argc, char** argv)
             return sendError(res, 400, "BAD_RANGE", "'to' must be a unix time in seconds");
 
         std::lock_guard<std::mutex> g(lotMutex);
-        ResultNode* head = lot.historyBetween(from, to);
+        ResultNode* head = lot->historyBetween(from, to);
         std::ostringstream o;
         o << "[";
         bool first = true;
@@ -300,7 +326,7 @@ int main(int argc, char** argv)
             long long t;
             if (!toLL(req.get_param_value("ticket"), t) || t <= 0 || t > 2147483647LL)
                 return sendError(res, 400, "BAD_TICKET", "Ticket must be a positive number");
-            ParkingRecord* r = lot.searchTicket((int)t);
+            ParkingRecord* r = lot->searchTicket((int)t);
             if (!r) return sendError(res, 404, "NOT_FOUND", "No record with that ticket");
             return send(res, 200, "{\"records\":[" + recordJson(*r) + "],\"waiting\":false}");
         }
@@ -310,11 +336,11 @@ int main(int argc, char** argv)
             std::string reg = req.get_param_value("reg");
             for (size_t i = 0; i < reg.size(); i++) reg[i] = toupper((unsigned char)reg[i]);
 
-            bool waiting = lot.isWaiting(reg);
+            bool waiting = lot->isWaiting(reg);
             std::ostringstream o;
             o << "{\"records\":[";
             bool first = true;
-            ResultNode* head = lot.history();   // newest first
+            ResultNode* head = lot->history();   // newest first
             for (ResultNode* n = head; n; n = n->next)
             {
                 if (n->data.getRegNo() != reg) continue;
@@ -338,11 +364,11 @@ int main(int argc, char** argv)
 
         std::lock_guard<std::mutex> g(lotMutex);
         int path[64];
-        int n = lot.pathTo((int)slot, path, 64);
+        int n = lot->pathTo((int)slot, path, 64);
         if (n == 0) return sendError(res, 404, "NO_PATH", "No path to that slot");
 
         std::ostringstream o;
-        o << "{\"slotId\":" << slot << ",\"distance\":" << lot.slotDistance((int)slot) << ",\"path\":[";
+        o << "{\"slotId\":" << slot << ",\"distance\":" << lot->slotDistance((int)slot) << ",\"path\":[";
         for (int i = 0; i < n; i++)
         {
             std::string label = path[i] == 0 ? "Entrance"
