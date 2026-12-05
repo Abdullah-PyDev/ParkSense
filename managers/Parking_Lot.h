@@ -108,6 +108,23 @@ private:
         return true;
     }
 
+    // Remove one specific slot from the free-slot heap (used when loading).
+    // The heap only offers extractMin, so empty it and refill without that slot.
+    bool takeSlot(int slotId)
+    {
+        ParkingSlot keep[TOTAL_SLOTS];
+        int n = 0;
+        bool found = false;
+        ParkingSlot s;
+        while (freeSlots.extractMin(s))
+        {
+            if (s.slotID == slotId) found = true;
+            else keep[n++] = s;
+        }
+        for (int i = 0; i < n; i++) freeSlots.insert(keep[i]);
+        return found;
+    }
+
 public:
     ParkingLot()
     {
@@ -229,6 +246,57 @@ public:
     void showFreeSlots() const { freeSlots.display(); }
     void showWaiting() { waiting.display(); }
     void showDirections(int slotId) const { graph.printPath(slotId); }
+
+    // ---- Persistence hooks (used by FileManager; call only on a fresh lot) ----
+
+    int nextTicketNumber() const { return nextTicketId; }
+
+    bool setNextTicketId(int id)
+    {
+        if (id < 1) return false;
+        nextTicketId = id;
+        return true;
+    }
+
+    // Put a saved record back. An active record also gets its slot taken
+    // out of the free heap and its registration indexed in the hash table.
+    // Returns false (and changes nothing) if the record does not fit.
+    bool restoreRecord(const ParkingRecord& record)
+    {
+        int ticket = record.getTicketId();
+        int slot = record.getSpotId();
+        string reg = record.getRegNo();
+
+        if (ticket < 1) return false;
+        if (slot < 1 || slot > TOTAL_SLOTS) return false;
+        if (normalizeRegNo(reg) != reg || reg.empty()) return false;
+        if (records.find(ticket) != nullptr) return false;
+
+        if (record.isActive())
+        {
+            if (vehicles.contains(reg) || waiting.contains(reg)) return false;
+            if (!takeSlot(slot)) return false;                 // slot already in use
+            if (!vehicles.put(reg, ticket, (time_t)record.getEntryTime()))
+            {
+                freeSlots.insert(slots[slot]);
+                return false;
+            }
+        }
+
+        records.insert(record);
+        return true;
+    }
+
+    // Put a saved waiting request back (no aging). Keep the saved order.
+    bool restoreWaiting(const ParkingRequest& request)
+    {
+        string reg = request.vehicleNumber;
+        if (reg.empty() || normalizeRegNo(reg) != reg) return false;
+        if (vehicles.contains(reg) || waiting.contains(reg)) return false;
+        if (waiting.isFull()) return false;
+        waiting.restore(request);
+        return true;
+    }
 
     // ---- Data accessors for a frontend (added) ----
 
