@@ -7,12 +7,21 @@
 #include <ctime>
 
 #include "../data_structures/heap.h"
+<<<<<<< HEAD
 #include "ParkingBST.h"
 #include "../data_structures/hashTable.h"
 #include "Priority_Queue.h"
 #include "ParkingGraph.h"
 #include "Parking_Layout.h"
 #include "ParkingSlot.h"
+=======
+#include "../data_structures/ParkingBST.h"
+#include "../data_structures/hashtable.h"
+#include "../data_structures/Priority_Queue.h"
+#include "../data_structures/ParkingGraph.h"
+#include "../models/Parking_Layout.h"
+#include "../models/ParkingSLot.h"
+>>>>>>> dda808c7d21496010c0dac135d1323c95f11bb50
 
 using namespace std;
 
