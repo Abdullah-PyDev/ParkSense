@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, normalizeReg, validReg,
+  api, normalizeReg, validReg, validNewReg, validOwner, MAX_REG_LEN, MAX_OWNER_LEN,
   type Directions, type ParkingRecord, type SearchResult, type Slot, type Status, type Waiting,
 } from "./api";
 import Car from "./Car";
-import { BellIcon, CalendarIcon, ClockIcon, GaugeIcon, PinIcon, SearchIcon, UsersIcon } from "./Icons";
+import { BellIcon, CalendarIcon, ClockIcon, CubeIcon, GaugeIcon, MoonIcon, PinIcon, SearchIcon, SunIcon, UsersIcon } from "./Icons";
+import { applyTheme, initialTheme, type Theme } from "./theme";
+
+const VehicleModal = lazy(() => import("./VehicleModal"));
 
 type Notice = { kind: "ok" | "warn" | "err"; text: string };
 type Tab = "dashboard" | "waiting" | "records";
@@ -21,7 +24,8 @@ const fmtDur = (from: number, to: number) => {
 const PARK_MSG: Record<string, [Notice["kind"], (r: { slotId: number; ticketId: number }) => string]> = {
   PARK_OK: ["ok", (r) => `Parked in slot ${r.slotId} (ticket #${r.ticketId}).`],
   PARK_QUEUED: ["warn", () => "Lot is full — vehicle added to the waiting list."],
-  PARK_INVALID: ["err", () => "Invalid registration. Use letters, digits and '-' only."],
+  PARK_INVALID: ["err", () => "Invalid registration. Use 3-10 characters: letters, digits and '-', with at least one letter and one digit."],
+  PARK_INVALID_OWNER: ["err", () => "Invalid owner name. Use 1-50 characters."],
   PARK_DUPLICATE: ["err", () => "That vehicle is already parked or waiting."],
   PARK_FULL: ["err", () => "Lot and waiting list are both full."],
   PARK_ERROR: ["err", () => "The lot could not process that request."],
@@ -64,6 +68,8 @@ export default function App() {
   const [route, setRoute] = useState<Directions | null>(null);
   const [tab, setTab] = useState<Tab>("dashboard");
   const [zone, setZone] = useState(0);
+  const [theme, setTheme] = useState<Theme>(initialTheme);
+  const [view3d, setView3d] = useState<number | null>(null); // slot ID shown in the 3D viewer
   const [, setTick] = useState(0);
   const clockOffset = useRef(0); // server time minus browser time, in seconds
 
@@ -87,6 +93,8 @@ export default function App() {
     return () => { clearInterval(poll); clearInterval(tick); };
   }, [refresh]);
 
+  useEffect(() => { applyTheme(theme); }, [theme]);
+
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => setNotice(null), 6000);
@@ -97,6 +105,7 @@ export default function App() {
 
   const selectSlot = async (slot: Slot) => {
     setSelected(slot); setRoute(null);
+    if (slot.occupied) setView3d(slot.slotId);
     const r = await api.directions(slot.slotId);
     if (r.ok) setRoute(r.data as Directions);
   };
@@ -119,6 +128,10 @@ export default function App() {
     zones.forEach((z) => z.items.forEach((x) => m.set(x.slot.slotId, x.label)));
     return m;
   }, [zones]);
+
+  const viewSlot = view3d !== null ? slots.find((s) => s.slotId === view3d && s.occupied) ?? null : null;
+  // If the vehicle leaves while its 3D view is open, close the view.
+  useEffect(() => { if (view3d !== null && slots.length > 0 && !viewSlot) setView3d(null); }, [view3d, viewSlot, slots.length]);
 
   const activeZone = zones[Math.min(zone, Math.max(zones.length - 1, 0))];
   const liveSelected = selected ? slots.find((s) => s.slotId === selected.slotId) ?? selected : null;
@@ -146,6 +159,11 @@ export default function App() {
             <button className="round" title="Search records" aria-label="Search records" onClick={() => setTab("records")}><SearchIcon /></button>
             <button className="round" title="Waiting list" aria-label="Waiting list" onClick={() => setTab("waiting")}>
               <BellIcon />{waiting.length > 0 && <i className="dot">{waiting.length}</i>}
+            </button>
+            <button className="round" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+                    title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+                    aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}>
+              {theme === "dark" ? <SunIcon /> : <MoonIcon />}
             </button>
             <div className="user">
               <span className="avatar">P</span>
@@ -181,7 +199,7 @@ export default function App() {
                       <button
                         key={slot.slotId}
                         className={`bay ${slot.occupied ? "taken" : "free"} ${isSel ? "sel" : ""}`}
-                        title={slot.occupied ? `${slot.regNo} — ${slot.ownerName}` : `Free · ${slot.distance} from entrance`}
+                        title={slot.occupied ? `${slot.regNo} — ${slot.ownerName} · click for 3D view` : `Free · ${slot.distance} from entrance`}
                         onClick={() => selectSlot(slot)}
                       >
                         {slot.occupied ? (
@@ -213,7 +231,7 @@ export default function App() {
                 <div className="itile"><span><b>Occupancy</b><small>{occPct}%</small></span><GaugeIcon /></div>
                 <div className="itile"><span><b>Waiting list</b><small>{status ? `${status.waiting} / ${status.maxWaiting}` : "—"}</small></span><UsersIcon /></div>
               </section>
-              <CurrentParked slot={focus} label={focus ? labels.get(focus.slotId) ?? "" : ""} status={status} nowSec={nowSec} onDone={done} />
+              <CurrentParked slot={focus} label={focus ? labels.get(focus.slotId) ?? "" : ""} status={status} nowSec={nowSec} onDone={done} onView3d={(id) => setView3d(id)} />
             </div>
 
             <LeaveForm onDone={done} />
@@ -230,6 +248,16 @@ export default function App() {
 
         {tab === "records" && <Lookup />}
       </div>
+
+      {viewSlot && (
+        <Suspense fallback={null}>
+          <VehicleModal
+            slot={viewSlot} label={labels.get(viewSlot.slotId) ?? ""} rate={status?.hourlyRate ?? 0} nowSec={nowSec}
+            onClose={() => setView3d(null)}
+            onCheckout={async () => { if (await doLeave(viewSlot.regNo!, done)) setView3d(null); }}
+          />
+        </Suspense>
+      )}
 
       {notice && (
         <div className={`toast ${notice.kind}`} onClick={() => setNotice(null)} role="status">{notice.text}</div>
@@ -295,7 +323,8 @@ function ParkForm({ status, onDone }: { status: Status | null; onDone: (n: Notic
 
   const submit = async () => {
     const r = normalizeReg(reg);
-    if (!validReg(r)) return onDone({ kind: "err", text: "Enter a registration: letters, digits and '-' only." });
+    if (!validNewReg(r)) return onDone({ kind: "err", text: "Registration must be 3-10 characters: letters, digits and '-', with at least one letter and one digit." });
+    if (!validOwner(owner.trim())) return onDone({ kind: "err", text: "Enter an owner name (1-50 characters)." });
     setBusy(true);
     try {
       const res = await api.park(r, owner.trim(), urgent);
@@ -312,10 +341,10 @@ function ParkForm({ status, onDone }: { status: Status | null; onDone: (n: Notic
       <div className="fields">
         <div className="field ro wide"><span>Date</span><b>{date}</b><i className="fico"><CalendarIcon /></i></div>
         <label className="field"><span>Registration</span>
-          <input placeholder="ABC-123" value={reg} onChange={(e) => setReg(e.target.value)}
+          <input placeholder="ABC-123" maxLength={MAX_REG_LEN} value={reg} onChange={(e) => setReg(e.target.value)}
                  onKeyDown={(e) => e.key === "Enter" && submit()} /></label>
         <label className="field"><span>Owner</span>
-          <input placeholder="Owner name" value={owner} onChange={(e) => setOwner(e.target.value)} /></label>
+          <input placeholder="Owner name" maxLength={MAX_OWNER_LEN} value={owner} onChange={(e) => setOwner(e.target.value)} /></label>
         <div className="field ro"><span>Arrive</span><b>{time}</b></div>
         <div className="field ro"><span>Rate / hr</span><b>{status?.hourlyRate ?? "—"}</b></div>
         <label className="switch"><input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
@@ -326,8 +355,9 @@ function ParkForm({ status, onDone }: { status: Status | null; onDone: (n: Notic
   );
 }
 
-function CurrentParked({ slot, label, status, nowSec, onDone }: {
+function CurrentParked({ slot, label, status, nowSec, onDone, onView3d }: {
   slot: Slot | null; label: string; status: Status | null; nowSec: number; onDone: (n: Notice) => void;
+  onView3d: (slotId: number) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const rate = status?.hourlyRate ?? 0;
@@ -360,7 +390,10 @@ function CurrentParked({ slot, label, status, nowSec, onDone }: {
           <div className="timer">{fmtClock(elapsed)}</div>
           <small className="est">Est. fee {hours * rate}</small>
         </div>
-        <button className="dark" disabled={busy} onClick={out}>Check out</button>
+        <div className="actions">
+          <button className="ghost icon-btn" onClick={() => onView3d(slot.slotId)}><CubeIcon />3D view</button>
+          <button className="dark" disabled={busy} onClick={out}>Check out</button>
+        </div>
       </div>
     </section>
   );

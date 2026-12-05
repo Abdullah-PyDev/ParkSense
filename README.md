@@ -4,13 +4,15 @@ A C++ data structures and algorithms project that manages a 50-slot parking lot.
 
 The project runs as a terminal application and also has a web frontend. The core logic is separated from input and output, so both interfaces use the same `ParkingLot` class without changing it. Data is saved to a plain text file, so nothing is lost when the program closes.
 
-> **Project status:** the core logic, file persistence, the terminal menu and a web frontend are implemented. See [Roadmap](#roadmap) for what is left.
+> **Project status:** the core logic, file persistence, the terminal menu and a redesigned web dashboard are implemented. See [Roadmap](#roadmap) for what is left.
 
 ---
 
 ## Table of contents
 
 - [What it does](#what-it-does)
+- [Screenshots](#screenshots)
+- [Web dashboard](#web-dashboard)
 - [How allocation works](#how-allocation-works)
 - [Data structures](#data-structures)
 - [Architecture](#architecture)
@@ -29,7 +31,7 @@ The project runs as a terminal application and also has a web frontend. The core
 ## What it does
 
 - **Parks vehicles** in the nearest free slot to the entrance.
-- **Rejects invalid and duplicate vehicles.** A registration number may contain letters, digits and `-`, and is stored in upper case. A vehicle that is already parked or already waiting is rejected.
+- **Rejects invalid and duplicate vehicles.** A registration number must be 3 to 10 characters of letters, digits and `-`, with at least one letter and one digit, and is stored in upper case. An owner name must be 1 to 50 characters with no control characters. A vehicle that is already parked or already waiting is rejected.
 - **Queues vehicles when the lot is full.** Up to 10 vehicles can wait.
 - **Serves urgent users first.** There are two kinds of users, regular and urgent. Regular users who wait too long are promoted, so nobody waits forever.
 - **Assigns freed slots automatically.** When a vehicle leaves, the next waiting vehicle takes its slot immediately.
@@ -39,6 +41,66 @@ The project runs as a terminal application and also has a web frontend. The core
 - **Lets a waiting vehicle cancel** without losing the place of the others.
 - **Saves its state to a text file** after every change and loads it again at startup, so parked vehicles, the waiting list and the history survive a restart.
 - **Offers two interfaces:** a terminal menu and a web frontend (React) served by a small C++ HTTP server.
+
+---
+
+## Screenshots
+
+**Dashboard.** Pick a zone tab to see its slots. The highlighted slot shows the route from the entrance. The side panels handle parking and check-out.
+
+![Dashboard](docs/screenshots/01-dashboard.png)
+
+**Parking a vehicle.** After a successful park, a banner shows the slot and ticket number, and the "Current parked" card starts a live duration timer and estimated fee.
+
+![Park success](docs/screenshots/03-park-success.png)
+
+**Records.** Search by registration or ticket, or load the full history.
+
+![Records](docs/screenshots/05-records.png)
+
+<details>
+<summary>More screenshots (zone view and mobile)</summary>
+
+![Zone C](docs/screenshots/02-zone-c.png)
+
+<p>
+  <img src="docs/screenshots/06-mobile-dashboard.png" alt="Mobile dashboard" width="300">
+  <img src="docs/screenshots/07-mobile-top.png" alt="Mobile slot grid" width="300">
+</p>
+
+</details>
+
+---
+
+**3D vehicle view.** Click a parked car to inspect it in 3D. Drag to rotate, scroll to zoom, and pick a paint colour. The dialog also shows the owner, the live duration and the estimated fee, and has a check-out button.
+
+![3D view, light](docs/screenshots/3d-view-light.png)
+
+**Dark theme.** The sun/moon button in the top bar switches themes. The choice is remembered, and the first visit follows your system setting.
+
+![3D view, dark](docs/screenshots/3d-view-dark.png)
+
+---
+
+## Web dashboard
+
+The React frontend has three tabs:
+
+| Tab | What it shows |
+|---|---|
+| **Dashboard** | Slot grid by zone, route to the selected slot, parking overview meter, "Book your parking" form, lot info (occupancy and waiting list), "Current parked" card with a live timer and estimated fee, and a check-out form |
+| **Waiting** | The waiting list in serving order, with a cancel button for each vehicle |
+| **Records** | Search by registration or ticket, or load the full history |
+
+Things worth knowing:
+
+- **Zones A to D are only a display grouping.** The frontend sorts the 50 slots by ID and cuts them into four groups (A1, A2, ... then B1, ...). The C++ side has no zones: all 50 slots are one shared pool and the nearest free slot always wins.
+- **3D vehicle view:** clicking an occupied slot (or the "3D view" button on the Current parked card) opens a dialog with a 3D model of the car. The model is built in code with three.js, so there are no model files. It shows the real registration number on the plates. The colour is picked from the plate and can be changed with the swatches, but it is not saved. The viewer is loaded only when first opened, so it does not slow down the dashboard. If the browser has no WebGL, the dialog falls back to the flat car drawing.
+- **Light and dark theme:** the toggle in the top bar stores the choice in the browser. Colours are CSS variables, so a new theme only needs a new set of values in `styles.css`.
+- **Urgent user** is a switch on the booking form. It sends `urgent: true` to the waiting queue.
+- **Live data:** the page refreshes from the API every 3 seconds, and the parked-duration timer ticks every second.
+- **The bell** shows the number of waiting vehicles and opens the Waiting tab. The magnifier opens Records.
+- **Responsive:** the layout stacks into a single column on phones.
 
 ---
 
@@ -167,8 +229,14 @@ ParkSense/
 │   └── FileManager.h          save and load parksense.txt
 ├── server/
 │   ├── server.cpp             HTTP bridge: ParkingLot as a JSON API
+│   ├── Makefile               build shortcut: make -C server
 │   └── httplib.h              single-header HTTP library
-└── frontend/                  React + Vite web interface
+├── docs/
+│   └── screenshots/           images used in this README
+└── frontend/                  React + Vite web interface (TypeScript)
+    └── src/                   App.tsx, api.ts, styles.css, theme.ts, Icons.tsx
+                               Car.tsx (flat car), Car3D.tsx (three.js model),
+                               VehicleModal.tsx (3D dialog), paints.ts
 ```
 
 The `tests/` folder is listed in `.gitignore`, so the test programs described below are not part of the repository.
@@ -202,7 +270,7 @@ g++ -std=c++17 -O2 -I.. -I../data_structures -I../models -I../managers \
 
 On Windows, replace `-pthread` with `-lws2_32 -lwsock32`, and name the output `parksense.exe`. A `make -C server` shortcut also exists.
 
-Build the frontend once (needs Node.js):
+Build the frontend once (needs Node.js; `npm install` also downloads three.js for the 3D view):
 
 ```bash
 cd frontend
@@ -310,7 +378,8 @@ Adjust the `-I` folders to your layout.
 ParkingLot lot;
 
 ParkResult p = lot.parkVehicle("abc-123", "Ali", false, time(NULL));
-// p.status: PARK_OK, PARK_QUEUED, PARK_INVALID, PARK_DUPLICATE, PARK_FULL
+// p.status: PARK_OK, PARK_QUEUED, PARK_INVALID, PARK_INVALID_OWNER,
+//           PARK_DUPLICATE, PARK_FULL
 // p.ticketId, p.slotId are set when p.status == PARK_OK
 
 LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
@@ -342,7 +411,8 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 | Entry time of a queued vehicle | Starts when it receives a slot, not when it joined the queue |
 | Fee | 20 per hour (placeholder), rounded up, minimum 1 hour |
 | Same-second exit | The exit time moves forward one second, and the fee is the 1-hour minimum |
-| Registration numbers | Letters, digits and `-`, stored in upper case |
+| Registration numbers | 3 to 10 characters, letters, digits and `-`, at least one letter and one digit, stored in upper case. Checked for new vehicles only, so older saved data still loads |
+| Owner names | 1 to 50 characters after trimming, no control characters (a newline would corrupt the save file) |
 | Persistence | Plain text file `parksense.txt`. Saves the records, the waiting queue (with priority and age) and the next ticket ID. The graph, heap and hash table are rebuilt at startup |
 | Graph | Static layout. Not persisted |
 
@@ -352,6 +422,7 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 
 - **The BST is not balanced.** Ticket IDs only increase, so the tree behaves like a linked list. Lookups are O(n). Records are never deleted, so the tree also grows past 50 entries over time.
 - **The hourly rate is a placeholder.**
+- **The 3D car is one generic model.** Every vehicle is the same hatchback in a different colour, because the system does not record the vehicle type or make.
 - **Registration normalization lives in two places:** `ParkingLot` and `VehicleHashTable`. They must stay in sync.
 - **The hash table stores `entryTime`,** which duplicates the value in `ParkingRecord`.
 - **`PriorityQueue` needs each internal `Queue` to hold at least 10 requests.** Otherwise a promotion could fail silently.
@@ -359,6 +430,7 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 - **Saving is simple.** The file is rewritten in place, so a crash in the middle of a save could damage it. A damaged file is ignored and the program starts empty.
 - **One data file, one program.** The terminal version and the server do not know about each other's changes. Run only one at a time on the same file.
 - **Registration numbers cannot contain spaces,** because the file format separates values with spaces. The validation already rejects them.
+- **The registration rule is a sanity check, not a plate format.** It blocks inputs such as `-` or `1` but does not check that a number matches a real plate pattern.
 
 ---
 
@@ -373,9 +445,11 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 - [x] `FileManager`: save and load records, the waiting queue and the next ticket ID
 - [x] Terminal menu (CLI)
 - [x] Standalone tests for the BST, hash table, record class and priority queue
-- [x] Update `docs/architecture.md` to match the code
+- [ ] Add `docs/architecture.md` (the diagrams currently live in this README)
 - [ ] Optional: read the lot layout from a file
 - [ ] Optional: balance the BST
 - [x] Web frontend and HTTP server
+- [x] Redesigned dashboard (zone tabs, live timer, mobile layout)
+- [x] 3D vehicle view and light/dark theme
 
 ---
