@@ -4,13 +4,15 @@ A C++ data structures and algorithms project that manages a 50-slot parking lot.
 
 The project runs as a terminal application and also has a web frontend. The core logic is separated from input and output, so both interfaces use the same `ParkingLot` class without changing it. Data is saved to a plain text file, so nothing is lost when the program closes.
 
-> **Project status:** the core logic, file persistence, the terminal menu and a web frontend are implemented. See [Roadmap](#roadmap) for what is left.
+> **Project status:** the core logic, file persistence, the terminal menu and a redesigned web dashboard are implemented. See [Roadmap](#roadmap) for what is left.
 
 ---
 
 ## Table of contents
 
 - [What it does](#what-it-does)
+- [Screenshots](#screenshots)
+- [Web dashboard](#web-dashboard)
 - [How allocation works](#how-allocation-works)
 - [Data structures](#data-structures)
 - [Architecture](#architecture)
@@ -39,6 +41,54 @@ The project runs as a terminal application and also has a web frontend. The core
 - **Lets a waiting vehicle cancel** without losing the place of the others.
 - **Saves its state to a text file** after every change and loads it again at startup, so parked vehicles, the waiting list and the history survive a restart.
 - **Offers two interfaces:** a terminal menu and a web frontend (React) served by a small C++ HTTP server.
+
+---
+
+## Screenshots
+
+**Dashboard.** Pick a zone tab to see its slots. The highlighted slot shows the route from the entrance. The side panels handle parking and check-out.
+
+![Dashboard](docs/screenshots/01-dashboard.png)
+
+**Parking a vehicle.** After a successful park, a banner shows the slot and ticket number, and the "Current parked" card starts a live duration timer and estimated fee.
+
+![Park success](docs/screenshots/03-park-success.png)
+
+**Records.** Search by registration or ticket, or load the full history.
+
+![Records](docs/screenshots/05-records.png)
+
+<details>
+<summary>More screenshots (zone view and mobile)</summary>
+
+![Zone C](docs/screenshots/02-zone-c.png)
+
+<p>
+  <img src="docs/screenshots/06-mobile-dashboard.png" alt="Mobile dashboard" width="300">
+  <img src="docs/screenshots/07-mobile-top.png" alt="Mobile slot grid" width="300">
+</p>
+
+</details>
+
+---
+
+## Web dashboard
+
+The React frontend has three tabs:
+
+| Tab | What it shows |
+|---|---|
+| **Dashboard** | Slot grid by zone, route to the selected slot, parking overview meter, "Book your parking" form, lot info (occupancy and waiting list), "Current parked" card with a live timer and estimated fee, and a check-out form |
+| **Waiting** | The waiting list in serving order, with a cancel button for each vehicle |
+| **Records** | Search by registration or ticket, or load the full history |
+
+Things worth knowing:
+
+- **Zones A to D are only a display grouping.** The frontend sorts the 50 slots by ID and cuts them into four groups (A1, A2, ... then B1, ...). The C++ side has no zones: all 50 slots are one shared pool and the nearest free slot always wins.
+- **Urgent user** is a switch on the booking form. It sends `urgent: true` to the waiting queue.
+- **Live data:** the page refreshes from the API every 3 seconds, and the parked-duration timer ticks every second.
+- **The bell** shows the number of waiting vehicles and opens the Waiting tab. The magnifier opens Records.
+- **Responsive:** the layout stacks into a single column on phones.
 
 ---
 
@@ -167,8 +217,12 @@ ParkSense/
 │   └── FileManager.h          save and load parksense.txt
 ├── server/
 │   ├── server.cpp             HTTP bridge: ParkingLot as a JSON API
+│   ├── Makefile               build shortcut: make -C server
 │   └── httplib.h              single-header HTTP library
-└── frontend/                  React + Vite web interface
+├── docs/
+│   └── screenshots/           images used in this README
+└── frontend/                  React + Vite web interface (TypeScript)
+    └── src/                   App.tsx, Car.tsx, Icons.tsx, api.ts, styles.css
 ```
 
 The `tests/` folder is listed in `.gitignore`, so the test programs described below are not part of the repository.
@@ -373,9 +427,10 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 - [x] `FileManager`: save and load records, the waiting queue and the next ticket ID
 - [x] Terminal menu (CLI)
 - [x] Standalone tests for the BST, hash table, record class and priority queue
-- [x] Update `docs/architecture.md` to match the code
+- [ ] Add `docs/architecture.md` (the diagrams currently live in this README)
 - [ ] Optional: read the lot layout from a file
 - [ ] Optional: balance the BST
 - [x] Web frontend and HTTP server
+- [x] Redesigned dashboard (zone tabs, live timer, mobile layout)
 
 ---
