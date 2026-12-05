@@ -72,6 +72,16 @@ The project runs as a terminal application and also has a web frontend. The core
 
 ---
 
+**3D vehicle view.** Click a parked car to inspect it in 3D. Drag to rotate, scroll to zoom, and pick a paint colour. The dialog also shows the owner, the live duration and the estimated fee, and has a check-out button.
+
+![3D view, light](docs/screenshots/3d-view-light.png)
+
+**Dark theme.** The sun/moon button in the top bar switches themes. The choice is remembered, and the first visit follows your system setting.
+
+![3D view, dark](docs/screenshots/3d-view-dark.png)
+
+---
+
 ## Web dashboard
 
 The React frontend has three tabs:
@@ -85,6 +95,8 @@ The React frontend has three tabs:
 Things worth knowing:
 
 - **Zones A to D are only a display grouping.** The frontend sorts the 50 slots by ID and cuts them into four groups (A1, A2, ... then B1, ...). The C++ side has no zones: all 50 slots are one shared pool and the nearest free slot always wins.
+- **3D vehicle view:** clicking an occupied slot (or the "3D view" button on the Current parked card) opens a dialog with a 3D model of the car. The model is built in code with three.js, so there are no model files. It shows the real registration number on the plates. The colour is picked from the plate and can be changed with the swatches, but it is not saved. The viewer is loaded only when first opened, so it does not slow down the dashboard. If the browser has no WebGL, the dialog falls back to the flat car drawing.
+- **Light and dark theme:** the toggle in the top bar stores the choice in the browser. Colours are CSS variables, so a new theme only needs a new set of values in `styles.css`.
 - **Urgent user** is a switch on the booking form. It sends `urgent: true` to the waiting queue.
 - **Live data:** the page refreshes from the API every 3 seconds, and the parked-duration timer ticks every second.
 - **The bell** shows the number of waiting vehicles and opens the Waiting tab. The magnifier opens Records.
@@ -222,7 +234,9 @@ ParkSense/
 ├── docs/
 │   └── screenshots/           images used in this README
 └── frontend/                  React + Vite web interface (TypeScript)
-    └── src/                   App.tsx, Car.tsx, Icons.tsx, api.ts, styles.css
+    └── src/                   App.tsx, api.ts, styles.css, theme.ts, Icons.tsx
+                               Car.tsx (flat car), Car3D.tsx (three.js model),
+                               VehicleModal.tsx (3D dialog), paints.ts
 ```
 
 The `tests/` folder is listed in `.gitignore`, so the test programs described below are not part of the repository.
@@ -256,7 +270,7 @@ g++ -std=c++17 -O2 -I.. -I../data_structures -I../models -I../managers \
 
 On Windows, replace `-pthread` with `-lws2_32 -lwsock32`, and name the output `parksense.exe`. A `make -C server` shortcut also exists.
 
-Build the frontend once (needs Node.js):
+Build the frontend once (needs Node.js; `npm install` also downloads three.js for the 3D view):
 
 ```bash
 cd frontend
@@ -408,6 +422,7 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 
 - **The BST is not balanced.** Ticket IDs only increase, so the tree behaves like a linked list. Lookups are O(n). Records are never deleted, so the tree also grows past 50 entries over time.
 - **The hourly rate is a placeholder.**
+- **The 3D car is one generic model.** Every vehicle is the same hatchback in a different colour, because the system does not record the vehicle type or make.
 - **Registration normalization lives in two places:** `ParkingLot` and `VehicleHashTable`. They must stay in sync.
 - **The hash table stores `entryTime`,** which duplicates the value in `ParkingRecord`.
 - **`PriorityQueue` needs each internal `Queue` to hold at least 10 requests.** Otherwise a promotion could fail silently.
@@ -435,5 +450,6 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 - [ ] Optional: balance the BST
 - [x] Web frontend and HTTP server
 - [x] Redesigned dashboard (zone tabs, live timer, mobile layout)
+- [x] 3D vehicle view and light/dark theme
 
 ---
