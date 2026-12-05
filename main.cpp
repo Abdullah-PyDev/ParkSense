@@ -129,7 +129,9 @@ void parkVehicle(ParkingLot& lot, FileManager& fm)
         saveData(fm, lot);
     }
     else if (r.status == PARK_INVALID)
-        cout << "Invalid registration number (use letters, digits and - only)." << endl;
+        cout << "Invalid registration number (3-10 characters: letters, digits and -, with at least one letter and one digit)." << endl;
+    else if (r.status == PARK_INVALID_OWNER)
+        cout << "Invalid owner name (1-50 characters, no control characters)." << endl;
     else if (r.status == PARK_DUPLICATE)
         cout << "This vehicle is already parked or waiting." << endl;
     else if (r.status == PARK_FULL)

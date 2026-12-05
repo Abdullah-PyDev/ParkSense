@@ -1,7 +1,7 @@
 // Typed client for the ParkSense C++ bridge (server/server.cpp).
 // Field names and status strings mirror ParkingLot.h exactly.
 
-export type ParkStatus = "PARK_OK" | "PARK_QUEUED" | "PARK_INVALID" | "PARK_DUPLICATE" | "PARK_FULL" | "PARK_ERROR";
+export type ParkStatus = "PARK_OK" | "PARK_QUEUED" | "PARK_INVALID" | "PARK_INVALID_OWNER" | "PARK_DUPLICATE" | "PARK_FULL" | "PARK_ERROR";
 export type LeaveStatus = "LEAVE_OK" | "LEAVE_INVALID" | "LEAVE_NOT_FOUND" | "LEAVE_ERROR";
 
 export interface Status {
@@ -60,3 +60,12 @@ export const api = {
 // Same rule as ParkingLot::normalizeRegNo: letters, digits and '-', upper-cased.
 export const normalizeReg = (s: string) => s.trim().toUpperCase();
 export const validReg = (s: string) => /^[A-Z0-9-]+$/.test(s);
+
+// Rules for NEW vehicles (mirrors ParkingLot::isValidRegNo and cleanOwnerName).
+// Check-out and search keep using validReg so older records stay reachable.
+export const MAX_REG_LEN = 10;
+export const MAX_OWNER_LEN = 50;
+export const validNewReg = (s: string) =>
+  /^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9-]{3,10}$/.test(s);
+export const validOwner = (s: string) =>
+  s.length >= 1 && s.length <= MAX_OWNER_LEN && !/[\u0000-\u001f\u007f]/.test(s);

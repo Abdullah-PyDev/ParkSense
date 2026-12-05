@@ -31,7 +31,7 @@ The project runs as a terminal application and also has a web frontend. The core
 ## What it does
 
 - **Parks vehicles** in the nearest free slot to the entrance.
-- **Rejects invalid and duplicate vehicles.** A registration number may contain letters, digits and `-`, and is stored in upper case. A vehicle that is already parked or already waiting is rejected.
+- **Rejects invalid and duplicate vehicles.** A registration number must be 3 to 10 characters of letters, digits and `-`, with at least one letter and one digit, and is stored in upper case. An owner name must be 1 to 50 characters with no control characters. A vehicle that is already parked or already waiting is rejected.
 - **Queues vehicles when the lot is full.** Up to 10 vehicles can wait.
 - **Serves urgent users first.** There are two kinds of users, regular and urgent. Regular users who wait too long are promoted, so nobody waits forever.
 - **Assigns freed slots automatically.** When a vehicle leaves, the next waiting vehicle takes its slot immediately.
@@ -364,7 +364,8 @@ Adjust the `-I` folders to your layout.
 ParkingLot lot;
 
 ParkResult p = lot.parkVehicle("abc-123", "Ali", false, time(NULL));
-// p.status: PARK_OK, PARK_QUEUED, PARK_INVALID, PARK_DUPLICATE, PARK_FULL
+// p.status: PARK_OK, PARK_QUEUED, PARK_INVALID, PARK_INVALID_OWNER,
+//           PARK_DUPLICATE, PARK_FULL
 // p.ticketId, p.slotId are set when p.status == PARK_OK
 
 LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
@@ -396,7 +397,8 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 | Entry time of a queued vehicle | Starts when it receives a slot, not when it joined the queue |
 | Fee | 20 per hour (placeholder), rounded up, minimum 1 hour |
 | Same-second exit | The exit time moves forward one second, and the fee is the 1-hour minimum |
-| Registration numbers | Letters, digits and `-`, stored in upper case |
+| Registration numbers | 3 to 10 characters, letters, digits and `-`, at least one letter and one digit, stored in upper case. Checked for new vehicles only, so older saved data still loads |
+| Owner names | 1 to 50 characters after trimming, no control characters (a newline would corrupt the save file) |
 | Persistence | Plain text file `parksense.txt`. Saves the records, the waiting queue (with priority and age) and the next ticket ID. The graph, heap and hash table are rebuilt at startup |
 | Graph | Static layout. Not persisted |
 
@@ -413,6 +415,7 @@ LeaveResult l = lot.removeVehicle("ABC-123", time(NULL));
 - **Saving is simple.** The file is rewritten in place, so a crash in the middle of a save could damage it. A damaged file is ignored and the program starts empty.
 - **One data file, one program.** The terminal version and the server do not know about each other's changes. Run only one at a time on the same file.
 - **Registration numbers cannot contain spaces,** because the file format separates values with spaces. The validation already rejects them.
+- **The registration rule is a sanity check, not a plate format.** It blocks inputs such as `-` or `1` but does not check that a number matches a real plate pattern.
 
 ---
 

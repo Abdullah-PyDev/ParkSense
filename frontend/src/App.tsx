@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, normalizeReg, validReg,
+  api, normalizeReg, validReg, validNewReg, validOwner, MAX_REG_LEN, MAX_OWNER_LEN,
   type Directions, type ParkingRecord, type SearchResult, type Slot, type Status, type Waiting,
 } from "./api";
 import Car from "./Car";
@@ -21,7 +21,8 @@ const fmtDur = (from: number, to: number) => {
 const PARK_MSG: Record<string, [Notice["kind"], (r: { slotId: number; ticketId: number }) => string]> = {
   PARK_OK: ["ok", (r) => `Parked in slot ${r.slotId} (ticket #${r.ticketId}).`],
   PARK_QUEUED: ["warn", () => "Lot is full — vehicle added to the waiting list."],
-  PARK_INVALID: ["err", () => "Invalid registration. Use letters, digits and '-' only."],
+  PARK_INVALID: ["err", () => "Invalid registration. Use 3-10 characters: letters, digits and '-', with at least one letter and one digit."],
+  PARK_INVALID_OWNER: ["err", () => "Invalid owner name. Use 1-50 characters."],
   PARK_DUPLICATE: ["err", () => "That vehicle is already parked or waiting."],
   PARK_FULL: ["err", () => "Lot and waiting list are both full."],
   PARK_ERROR: ["err", () => "The lot could not process that request."],
@@ -295,7 +296,8 @@ function ParkForm({ status, onDone }: { status: Status | null; onDone: (n: Notic
 
   const submit = async () => {
     const r = normalizeReg(reg);
-    if (!validReg(r)) return onDone({ kind: "err", text: "Enter a registration: letters, digits and '-' only." });
+    if (!validNewReg(r)) return onDone({ kind: "err", text: "Registration must be 3-10 characters: letters, digits and '-', with at least one letter and one digit." });
+    if (!validOwner(owner.trim())) return onDone({ kind: "err", text: "Enter an owner name (1-50 characters)." });
     setBusy(true);
     try {
       const res = await api.park(r, owner.trim(), urgent);
@@ -312,10 +314,10 @@ function ParkForm({ status, onDone }: { status: Status | null; onDone: (n: Notic
       <div className="fields">
         <div className="field ro wide"><span>Date</span><b>{date}</b><i className="fico"><CalendarIcon /></i></div>
         <label className="field"><span>Registration</span>
-          <input placeholder="ABC-123" value={reg} onChange={(e) => setReg(e.target.value)}
+          <input placeholder="ABC-123" maxLength={MAX_REG_LEN} value={reg} onChange={(e) => setReg(e.target.value)}
                  onKeyDown={(e) => e.key === "Enter" && submit()} /></label>
         <label className="field"><span>Owner</span>
-          <input placeholder="Owner name" value={owner} onChange={(e) => setOwner(e.target.value)} /></label>
+          <input placeholder="Owner name" maxLength={MAX_OWNER_LEN} value={owner} onChange={(e) => setOwner(e.target.value)} /></label>
         <div className="field ro"><span>Arrive</span><b>{time}</b></div>
         <div className="field ro"><span>Rate / hr</span><b>{status?.hourlyRate ?? "—"}</b></div>
         <label className="switch"><input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />

@@ -16,7 +16,7 @@
 
 using namespace std;
 
-enum ParkStatus { PARK_OK, PARK_QUEUED, PARK_INVALID, PARK_DUPLICATE, PARK_FULL, PARK_ERROR };
+enum ParkStatus { PARK_OK, PARK_QUEUED, PARK_INVALID, PARK_INVALID_OWNER, PARK_DUPLICATE, PARK_FULL, PARK_ERROR };
 
 class ParkResult
 {
@@ -57,6 +57,9 @@ class ParkingLot
 public:
     static const int TOTAL_SLOTS = 50;
     static const int HOURLY_RATE = 20;
+    static const int MIN_REG_LEN = 3;
+    static const int MAX_REG_LEN = 10;
+    static const int MAX_OWNER_LEN = 50;
 
 private:
     Heap freeSlots;
@@ -80,6 +83,40 @@ private:
             regNo[i] = toupper(ch);
         }
         return regNo;
+    }
+
+    // New vehicles only: 3-10 characters, with at least one letter and one digit.
+    // Expects an already normalized registration number (see normalizeRegNo).
+    // Lookups and file loading use normalizeRegNo alone, so older data still loads.
+    bool isValidRegNo(const string& reg) const
+    {
+        int len = (int)reg.length();
+        if (len < MIN_REG_LEN || len > MAX_REG_LEN) return false;
+        bool hasLetter = false, hasDigit = false;
+        for (int i = 0; i < len; i++)
+        {
+            unsigned char ch = reg[i];
+            if (isalpha(ch)) hasLetter = true;
+            else if (isdigit(ch)) hasDigit = true;
+        }
+        return hasLetter && hasDigit;
+    }
+
+    // Trims spaces at both ends. Returns "" if the name is empty, longer than
+    // MAX_OWNER_LEN, or contains a control character (a newline would corrupt
+    // the save file, because the owner is the last value on its line).
+    string cleanOwnerName(const string& name) const
+    {
+        int start = 0, end = (int)name.length();
+        while (start < end && name[start] == ' ') start++;
+        while (end > start && name[end - 1] == ' ') end--;
+        if (end - start < 1 || end - start > MAX_OWNER_LEN) return "";
+        for (int i = start; i < end; i++)
+        {
+            unsigned char ch = name[i];
+            if (ch < 32 || ch == 127) return "";
+        }
+        return name.substr(start, end - start);
     }
 
     double calculateFee(long long entryTime, long long exitTime) const
@@ -141,7 +178,9 @@ public:
     {
         ParkResult result;
         string reg = normalizeRegNo(regNo);
-        if (reg.empty()) { result.status = PARK_INVALID; return result; }
+        if (reg.empty() || !isValidRegNo(reg)) { result.status = PARK_INVALID; return result; }
+        ownerName = cleanOwnerName(ownerName);
+        if (ownerName.empty()) { result.status = PARK_INVALID_OWNER; return result; }
         if (vehicles.contains(reg) || waiting.contains(reg)) { result.status = PARK_DUPLICATE; return result; }
 
         if (!freeSlots.isEmpty())

@@ -109,6 +109,7 @@ static const char* parkName(ParkStatus s)
         case PARK_OK: return "PARK_OK";
         case PARK_QUEUED: return "PARK_QUEUED";
         case PARK_INVALID: return "PARK_INVALID";
+        case PARK_INVALID_OWNER: return "PARK_INVALID_OWNER";
         case PARK_DUPLICATE: return "PARK_DUPLICATE";
         case PARK_FULL: return "PARK_FULL";
         default: return "PARK_ERROR";
@@ -252,6 +253,7 @@ int main(int argc, char** argv)
             case PARK_OK: code = 201; break;
             case PARK_QUEUED: code = 202; break;
             case PARK_INVALID: code = 400; break;
+            case PARK_INVALID_OWNER: code = 400; break;
             case PARK_DUPLICATE: code = 409; break;
             case PARK_FULL: code = 409; break;
             default: code = 500;
