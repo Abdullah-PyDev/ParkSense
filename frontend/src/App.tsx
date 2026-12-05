@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api, normalizeReg, validReg,
   type Directions, type ParkingRecord, type SearchResult, type Slot, type Status, type Waiting,
 } from "./api";
+import Car from "./Car";
+import { BellIcon, CalendarIcon, ClockIcon, GaugeIcon, PinIcon, SearchIcon, UsersIcon } from "./Icons";
 
 type Notice = { kind: "ok" | "warn" | "err"; text: string };
+type Tab = "dashboard" | "waiting" | "records";
+
+const ZONE_COUNT = 4;
+const METER_BARS = 40;
 
 const fmtTime = (t: number) => (t ? new Date(t * 1000).toLocaleString() : "—");
 const fmtDur = (from: number, to: number) => {
   const m = Math.max(0, Math.round((to - from) / 60));
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 };
 
 const PARK_MSG: Record<string, [Notice["kind"], (r: { slotId: number; ticketId: number }) => string]> = {
@@ -21,6 +27,33 @@ const PARK_MSG: Record<string, [Notice["kind"], (r: { slotId: number; ticketId: 
   PARK_ERROR: ["err", () => "The lot could not process that request."],
 };
 
+// Slots are sorted by id and cut into ZONE_COUNT zones: A1.., B1.., ...
+const zoneSizeFor = (n: number) => Math.max(1, Math.ceil(n / ZONE_COUNT));
+const zoneLetter = (i: number, size: number) => String.fromCharCode(65 + Math.floor(i / size));
+const slotLabel = (i: number, size: number) => `${zoneLetter(i, size)}${(i % size) + 1}`;
+
+const fmtClock = (sec: number) => {
+  const t = Math.max(0, Math.floor(sec));
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(Math.floor(t / 3600))}:${p(Math.floor((t % 3600) / 60))}:${p(t % 60)}`;
+};
+
+// Shared by the Check out card and the Current parked card.
+async function doLeave(reg: string, onDone: (n: Notice) => void): Promise<boolean> {
+  const r = normalizeReg(reg);
+  if (!validReg(r)) { onDone({ kind: "err", text: "Enter a valid registration number." }); return false; }
+  try {
+    const { data: d } = await api.leave(r);
+    if (d.status === "LEAVE_OK") {
+      const next = d.nextParked ? ` ${d.nextRegNo} from the waiting list took slot ${d.nextSlotId}.` : "";
+      onDone({ kind: "ok", text: `${r} left slot ${d.slotId} after ${fmtDur(d.entryTime, d.exitTime)}. Fee: ${d.fee}.${next}` });
+      return true;
+    }
+    onDone({ kind: "err", text: d.status === "LEAVE_NOT_FOUND" ? `${r} is not currently parked.` : "Could not check that vehicle out." });
+  } catch { onDone({ kind: "err", text: "Server unreachable." }); }
+  return false;
+}
+
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [slots, setSlots] = useState<Slot[]>([]);
@@ -29,11 +62,19 @@ export default function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [selected, setSelected] = useState<Slot | null>(null);
   const [route, setRoute] = useState<Directions | null>(null);
+  const [tab, setTab] = useState<Tab>("dashboard");
+  const [zone, setZone] = useState(0);
+  const [, setTick] = useState(0);
+  const clockOffset = useRef(0); // server time minus browser time, in seconds
 
   const refresh = useCallback(async () => {
     try {
       const [s, sl, w] = await Promise.all([api.status(), api.slots(), api.waiting()]);
-      setStatus(s.data); setSlots(sl.data); setWaiting(w.data); setOffline(false);
+      setStatus(s.data);
+      if (s.data?.serverTime) clockOffset.current = s.data.serverTime - Date.now() / 1000;
+      setSlots([...sl.data].sort((a, b) => a.slotId - b.slotId));
+      setWaiting(w.data);
+      setOffline(false);
     } catch {
       setOffline(true);
     }
@@ -41,9 +82,18 @@ export default function App() {
 
   useEffect(() => {
     refresh();
-    const id = setInterval(refresh, 3000);
-    return () => clearInterval(id);
+    const poll = setInterval(refresh, 3000);
+    const tick = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => { clearInterval(poll); clearInterval(tick); };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  const done = (n: Notice) => { setNotice(n); refresh(); };
 
   const selectSlot = async (slot: Slot) => {
     setSelected(slot); setRoute(null);
@@ -51,74 +101,197 @@ export default function App() {
     if (r.ok) setRoute(r.data as Directions);
   };
 
-  // keep the selected slot's details in sync with polling
+  const zoneSize = zoneSizeFor(slots.length);
+  const zones = useMemo(() => {
+    const out: { letter: string; items: { slot: Slot; label: string }[]; free: number; used: number }[] = [];
+    const size = zoneSizeFor(slots.length);
+    slots.forEach((slot, i) => {
+      const zi = Math.floor(i / size);
+      if (!out[zi]) out[zi] = { letter: zoneLetter(i, size), items: [], free: 0, used: 0 };
+      out[zi].items.push({ slot, label: slotLabel(i, size) });
+      slot.occupied ? out[zi].used++ : out[zi].free++;
+    });
+    return out;
+  }, [slots]);
+
+  const labels = useMemo(() => {
+    const m = new Map<number, string>();
+    zones.forEach((z) => z.items.forEach((x) => m.set(x.slot.slotId, x.label)));
+    return m;
+  }, [zones]);
+
+  const activeZone = zones[Math.min(zone, Math.max(zones.length - 1, 0))];
   const liveSelected = selected ? slots.find((s) => s.slotId === selected.slotId) ?? selected : null;
 
+  // Vehicle shown in "Current parked": the selected one, else the most recent arrival.
+  const focus = useMemo(() => {
+    if (liveSelected?.occupied) return liveSelected;
+    return slots.filter((s) => s.occupied).sort((a, b) => (b.entryTime ?? 0) - (a.entryTime ?? 0))[0] ?? null;
+  }, [liveSelected, slots]);
+
+  const nowSec = Date.now() / 1000 + clockOffset.current;
+  const occPct = status && status.totalSlots ? Math.round((status.occupied / status.totalSlots) * 100) : 0;
+
   return (
-    <div className="app">
-      <header>
-        <h1>ParkSense</h1>
-        {status && (
-          <div className="stats">
-            <Stat label="Free" value={status.free} />
-            <Stat label="Occupied" value={status.occupied} />
-            <Stat label={`Waiting / ${status.maxWaiting}`} value={status.waiting} />
-            <Stat label="Rate / hr" value={status.hourlyRate} />
+    <div className="stage">
+      <div className="shell">
+        <nav className="topbar">
+          <div className="brand">ParkSense</div>
+          <div className="tabs" role="tablist">
+            <TabBtn id="dashboard" cur={tab} set={setTab}>Dashboard</TabBtn>
+            <TabBtn id="waiting" cur={tab} set={setTab}>Waiting</TabBtn>
+            <TabBtn id="records" cur={tab} set={setTab}>Records</TabBtn>
+          </div>
+          <div className="tools">
+            <button className="round" title="Search records" aria-label="Search records" onClick={() => setTab("records")}><SearchIcon /></button>
+            <button className="round" title="Waiting list" aria-label="Waiting list" onClick={() => setTab("waiting")}>
+              <BellIcon />{waiting.length > 0 && <i className="dot">{waiting.length}</i>}
+            </button>
+            <div className="user">
+              <span className="avatar">P</span>
+              <div><b>Operator</b><small className={offline ? "off" : "on"}>{offline ? "Offline" : "Live · lot manager"}</small></div>
+            </div>
+          </div>
+        </nav>
+
+        {offline && <div className="banner err">Cannot reach the ParkSense server. Is it running?</div>}
+
+        {tab === "dashboard" && (
+          <div className="layout">
+            <section className="panel lot">
+              <header className="panel-head">
+                <h2>ParkSense Lot</h2>
+                <span className="entrance">Entrance ▸</span>
+              </header>
+
+              <div className="zones">
+                {zones.map((z, i) => (
+                  <button key={z.letter} className={`zone ${i === zone ? "on" : ""}`} onClick={() => setZone(i)}
+                          title={`${z.free} free of ${z.items.length}`}>
+                    Zone {z.letter}<small>{z.free}</small>
+                  </button>
+                ))}
+              </div>
+
+              <div className="bays-wrap">
+                <div className="bays">
+                  {activeZone?.items.map(({ slot, label }) => {
+                    const isSel = liveSelected?.slotId === slot.slotId;
+                    return (
+                      <button
+                        key={slot.slotId}
+                        className={`bay ${slot.occupied ? "taken" : "free"} ${isSel ? "sel" : ""}`}
+                        title={slot.occupied ? `${slot.regNo} — ${slot.ownerName}` : `Free · ${slot.distance} from entrance`}
+                        onClick={() => selectSlot(slot)}
+                      >
+                        {slot.occupied ? (
+                          <>
+                            <Car tint={slot.slotId % 3} />
+                            <span className="plate">{slot.regNo}</span>
+                            <span className="tiny">{label}</span>
+                          </>
+                        ) : (
+                          <span className="lbl">{label}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {liveSelected && route && (
+                <div className="route"><b>Route to {labels.get(liveSelected.slotId)}</b>{route.path.map((p) => p.label).join("  →  ")}</div>
+              )}
+            </section>
+
+            <Overview status={status} zones={zones} slots={slots} nowSec={nowSec} />
+            <ParkForm status={status} onDone={done} />
+
+            <div className="low">
+              <section className="panel info">
+                <header className="panel-head"><h2>Lot Info</h2></header>
+                <div className="itile"><span><b>Occupancy</b><small>{occPct}%</small></span><GaugeIcon /></div>
+                <div className="itile"><span><b>Waiting list</b><small>{status ? `${status.waiting} / ${status.maxWaiting}` : "—"}</small></span><UsersIcon /></div>
+              </section>
+              <CurrentParked slot={focus} label={focus ? labels.get(focus.slotId) ?? "" : ""} status={status} nowSec={nowSec} onDone={done} />
+            </div>
+
+            <LeaveForm onDone={done} />
           </div>
         )}
-      </header>
 
-      {offline && <div className="banner err">Cannot reach the ParkSense server. Is it running?</div>}
-      {notice && <div className={`banner ${notice.kind}`} onClick={() => setNotice(null)}>{notice.text}</div>}
+        {tab === "waiting" && (
+          <section className="panel narrow">
+            <header className="panel-head"><h2>Waiting list</h2>
+              <span className="muted">{waiting.length} / {status?.maxWaiting ?? "–"}</span></header>
+            <WaitingList items={waiting} onDone={done} />
+          </section>
+        )}
 
-      <main>
-        <section className="card lot">
-          <h2>Lot</h2>
-          <div className="entrance">Entrance ▸</div>
-          <div className="grid">
-            {slots.map((s) => (
-              <button
-                key={s.slotId}
-                className={`slot ${s.occupied ? "taken" : "free"} ${liveSelected?.slotId === s.slotId ? "sel" : ""}`}
-                title={s.occupied ? `${s.regNo} — ${s.ownerName}` : `Free · ${s.distance} from entrance`}
-                onClick={() => selectSlot(s)}
-              >
-                {s.slotId}
-              </button>
-            ))}
-          </div>
-          {liveSelected && (
-            <div className="detail">
-              <strong>Slot {liveSelected.slotId}</strong> · distance {liveSelected.distance}
-              {liveSelected.occupied
-                ? <> · {liveSelected.regNo} ({liveSelected.ownerName}) · since {fmtTime(liveSelected.entryTime ?? 0)}</>
-                : <> · free</>}
-              {route && <div className="route">{route.path.map((p) => p.label).join(" → ")}</div>}
-            </div>
-          )}
-        </section>
+        {tab === "records" && <Lookup />}
+      </div>
 
-        <div className="side">
-          <ParkForm onDone={(n) => { setNotice(n); refresh(); }} />
-          <LeaveForm onDone={(n) => { setNotice(n); refresh(); }} />
-          <WaitingList items={waiting} onDone={(n) => { setNotice(n); refresh(); }} />
-        </div>
-      </main>
-
-      <Lookup />
+      {notice && (
+        <div className={`toast ${notice.kind}`} onClick={() => setNotice(null)} role="status">{notice.text}</div>
+      )}
     </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
-  return <div className="stat"><b>{value}</b><span>{label}</span></div>;
+function TabBtn({ id, cur, set, children }: { id: Tab; cur: Tab; set: (t: Tab) => void; children: React.ReactNode }) {
+  return <button role="tab" aria-selected={cur === id} className={`tab ${cur === id ? "on" : ""}`} onClick={() => set(id)}>{children}</button>;
 }
 
-function ParkForm({ onDone }: { onDone: (n: Notice) => void }) {
+function Overview({ status, zones, slots, nowSec }: {
+  status: Status | null;
+  zones: { letter: string; used: number }[];
+  slots: Slot[];
+  nowSec: number;
+}) {
+  const total = status?.totalSlots ?? slots.length;
+  const occ = status?.occupied ?? 0;
+  const lit = total ? Math.round((occ / total) * METER_BARS) : 0;
+
+  const busiest = zones.reduce<{ letter: string; used: number } | null>(
+    (b, z) => (!b || z.used > b.used ? z : b), null);
+
+  const live = slots.filter((s) => s.occupied && s.entryTime);
+  const avgSec = live.length ? live.reduce((a, s) => a + (nowSec - (s.entryTime ?? nowSec)), 0) / live.length : 0;
+
+  return (
+    <section className="panel over">
+      <header className="panel-head">
+        <h2>Parking Overview</h2>
+        <span className="muted">{occ}/{total} used · {status?.free ?? "–"} free</span>
+      </header>
+      <div className="meter" aria-label={`${occ} of ${total} slots occupied`}>
+        {Array.from({ length: METER_BARS }, (_, i) => <i key={i} className={i < lit ? "on" : ""} />)}
+      </div>
+      <div className="tiles">
+        <div className="tile">
+          <span className="ico"><PinIcon /></span>
+          <b>{busiest && busiest.used > 0 ? `Zone ${busiest.letter}` : "—"}</b>
+          <small>Most used zone</small>
+        </div>
+        <div className="tile">
+          <span className="ico"><ClockIcon /></span>
+          <b>{live.length ? fmtDur(0, avgSec) : "—"}</b>
+          <small>Avg parking</small>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ParkForm({ status, onDone }: { status: Status | null; onDone: (n: Notice) => void }) {
   const [reg, setReg] = useState("");
   const [owner, setOwner] = useState("");
   const [urgent, setUrgent] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const now = new Date();
+  const date = now.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+  const time = now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
   const submit = async () => {
     const r = normalizeReg(reg);
@@ -134,12 +307,61 @@ function ParkForm({ onDone }: { onDone: (n: Notice) => void }) {
   };
 
   return (
-    <section className="card">
-      <h2>Park a vehicle</h2>
-      <input placeholder="Registration (e.g. ABC-123)" value={reg} onChange={(e) => setReg(e.target.value)} />
-      <input placeholder="Owner name" value={owner} onChange={(e) => setOwner(e.target.value)} />
-      <label className="check"><input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} /> Urgent user</label>
-      <button className="primary" disabled={busy || !reg.trim()} onClick={submit}>Park</button>
+    <section className="panel book">
+      <header className="panel-head"><h2>Book your parking</h2></header>
+      <div className="fields">
+        <div className="field ro wide"><span>Date</span><b>{date}</b><i className="fico"><CalendarIcon /></i></div>
+        <label className="field"><span>Registration</span>
+          <input placeholder="ABC-123" value={reg} onChange={(e) => setReg(e.target.value)}
+                 onKeyDown={(e) => e.key === "Enter" && submit()} /></label>
+        <label className="field"><span>Owner</span>
+          <input placeholder="Owner name" value={owner} onChange={(e) => setOwner(e.target.value)} /></label>
+        <div className="field ro"><span>Arrive</span><b>{time}</b></div>
+        <div className="field ro"><span>Rate / hr</span><b>{status?.hourlyRate ?? "—"}</b></div>
+        <label className="switch"><input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
+          <i /> Urgent user</label>
+      </div>
+      <button className="cta" disabled={busy || !reg.trim()} onClick={submit}>Park now</button>
+    </section>
+  );
+}
+
+function CurrentParked({ slot, label, status, nowSec, onDone }: {
+  slot: Slot | null; label: string; status: Status | null; nowSec: number; onDone: (n: Notice) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const rate = status?.hourlyRate ?? 0;
+
+  if (!slot || !slot.regNo) {
+    return (
+      <section className="panel current empty-cur">
+        <header className="panel-head"><h2>Current parked</h2></header>
+        <p className="muted">No vehicle is parked right now.</p>
+      </section>
+    );
+  }
+
+  const elapsed = nowSec - (slot.entryTime ?? nowSec);
+  const hours = Math.max(1, Math.ceil(elapsed / 3600)); // same rule as the lot: rounded up, minimum 1h
+  const out = async () => { setBusy(true); await doLeave(slot.regNo!, onDone); setBusy(false); };
+
+  return (
+    <section className="panel current">
+      <div className="ghost-car" aria-hidden="true"><Car tint={9} /></div>
+      <header className="panel-head"><h2>Current parked</h2></header>
+      <div className="cols">
+        <div><small>Price per hour</small><b>{rate}</b></div>
+        <div><small>Car number</small><b>{slot.regNo}</b></div>
+        <div><small>Parking slot</small><b>Slot {label}</b></div>
+      </div>
+      <div className="foot">
+        <div>
+          <small>Duration</small>
+          <div className="timer">{fmtClock(elapsed)}</div>
+          <small className="est">Est. fee {hours * rate}</small>
+        </div>
+        <button className="dark" disabled={busy} onClick={out}>Check out</button>
+      </div>
     </section>
   );
 }
@@ -149,29 +371,20 @@ function LeaveForm({ onDone }: { onDone: (n: Notice) => void }) {
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
-    const r = normalizeReg(reg);
-    if (!validReg(r)) return onDone({ kind: "err", text: "Enter a valid registration number." });
     setBusy(true);
-    try {
-      const { data: d } = await api.leave(r);
-      if (d.status === "LEAVE_OK") {
-        const next = d.nextParked ? ` ${d.nextRegNo} from the waiting list took slot ${d.nextSlotId}.` : "";
-        onDone({ kind: "ok", text: `${r} left slot ${d.slotId} after ${fmtDur(d.entryTime, d.exitTime)}. Fee: ${d.fee}.${next}` });
-        setReg("");
-      } else if (d.status === "LEAVE_NOT_FOUND") {
-        onDone({ kind: "err", text: `${r} is not currently parked.` });
-      } else {
-        onDone({ kind: "err", text: "Could not check that vehicle out." });
-      }
-    } catch { onDone({ kind: "err", text: "Server unreachable." }); }
+    if (await doLeave(reg, onDone)) setReg("");
     setBusy(false);
   };
 
   return (
-    <section className="card">
-      <h2>Check out</h2>
-      <input placeholder="Registration" value={reg} onChange={(e) => setReg(e.target.value)} />
-      <button className="primary" disabled={busy || !reg.trim()} onClick={submit}>Leave &amp; pay</button>
+    <section className="panel near">
+      <header className="panel-head"><h2>Check out</h2></header>
+      <div className="inline">
+        <input placeholder="Registration" value={reg} onChange={(e) => setReg(e.target.value)}
+               onKeyDown={(e) => e.key === "Enter" && submit()} />
+        <button className="dark" disabled={busy || !reg.trim()} onClick={submit}>Leave &amp; pay</button>
+      </div>
+      <p className="muted hint">Fee is the hourly rate, rounded up to the next hour (minimum 1h). The next waiting vehicle takes the freed slot.</p>
     </section>
   );
 }
@@ -181,20 +394,20 @@ function WaitingList({ items, onDone }: { items: Waiting[]; onDone: (n: Notice) 
     const r = await api.cancelWaiting(reg);
     onDone(r.ok ? { kind: "ok", text: `${reg} removed from the waiting list.` } : { kind: "err", text: `${reg} is no longer waiting.` });
   };
+  if (items.length === 0) return <p className="muted empty">Nobody is waiting.</p>;
   return (
-    <section className="card">
-      <h2>Waiting list</h2>
-      {items.length === 0 && <p className="muted">Nobody is waiting.</p>}
-      <ol className="waitlist">
-        {items.map((w) => (
-          <li key={w.regNo}>
-            <span><b>{w.regNo}</b> {w.ownerName && <em>· {w.ownerName}</em>}</span>
-            <span className={`tag ${w.priority}`}>{w.priority}{w.priority === "regular" ? ` · ${w.age}/3` : ""}</span>
-            <button className="link" onClick={() => cancel(w.regNo)}>cancel</button>
-          </li>
-        ))}
-      </ol>
-    </section>
+    <ol className="waitlist">
+      {items.map((w) => (
+        <li key={w.regNo}>
+          <span className="pos">{w.position}</span>
+          <span className="who"><b>{w.regNo}</b>{w.ownerName && <em>{w.ownerName}</em>}</span>
+          <span className={`pill ${w.priority === "urgent" ? "red" : "grey"}`}>
+            {w.priority}{w.priority === "regular" ? ` · ${w.age}/3` : ""}
+          </span>
+          <button className="ghost" onClick={() => cancel(w.regNo)}>Cancel</button>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -223,20 +436,22 @@ function Lookup() {
     } catch { setMsg("Server unreachable."); }
   };
 
+  const modes: [typeof mode, string][] = [["reg", "Registration"], ["ticket", "Ticket"], ["history", "Full history"]];
+
   return (
-    <section className="card">
-      <h2>Records</h2>
-      <div className="row">
-        <select value={mode} onChange={(e) => { setMode(e.target.value as typeof mode); setRows(null); setMsg(""); }}>
-          <option value="reg">By registration</option>
-          <option value="ticket">By ticket</option>
-          <option value="history">Full history</option>
-        </select>
+    <section className="panel">
+      <header className="panel-head"><h2>Records</h2></header>
+      <div className="inline wrap">
+        <div className="seg">
+          {modes.map(([m, label]) => (
+            <button key={m} className={mode === m ? "on" : ""} onClick={() => { setMode(m); setRows(null); setMsg(""); }}>{label}</button>
+          ))}
+        </div>
         {mode !== "history" && (
           <input placeholder={mode === "reg" ? "ABC-123" : "Ticket number"} value={q}
                  onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && run()} />
         )}
-        <button className="primary" onClick={run}>{mode === "history" ? "Load" : "Search"}</button>
+        <button className="dark" onClick={run}>{mode === "history" ? "Load" : "Search"}</button>
       </div>
       {isWaiting && <p className="muted">This vehicle is currently on the waiting list.</p>}
       {msg && <p className="muted">{msg}</p>}
@@ -247,8 +462,9 @@ function Lookup() {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.ticketId}>
-                  <td>#{r.ticketId}</td><td>{r.regNo}</td><td>{r.ownerName}</td><td>{r.slotId}</td>
-                  <td>{fmtTime(r.entryTime)}</td><td>{r.active ? <em>parked</em> : fmtTime(r.exitTime)}</td>
+                  <td>#{r.ticketId}</td><td><b>{r.regNo}</b></td><td>{r.ownerName}</td><td>{r.slotId}</td>
+                  <td>{fmtTime(r.entryTime)}</td>
+                  <td>{r.active ? <span className="pill yellow">parked</span> : fmtTime(r.exitTime)}</td>
                   <td>{r.active ? "—" : r.fee}</td>
                 </tr>
               ))}
@@ -256,6 +472,7 @@ function Lookup() {
           </table>
         </div>
       )}
+      {rows && rows.length === 0 && !msg && <p className="muted">No records found.</p>}
     </section>
   );
 }
